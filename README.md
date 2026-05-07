@@ -28,10 +28,16 @@ Notes:
 
 ## Train
 
-Start a fresh training run:
+Start a fresh training run with synchronous evaluation:
 
 ```powershell
 .\.venv\Scripts\python.exe train_ant.py --timesteps 1000000
+```
+
+Start a fresh training run with asynchronous evaluation checkpoints:
+
+```powershell
+.\.venv\Scripts\python.exe train_ant.py --timesteps 1000000 --eval-mode async
 ```
 
 Resume from an existing run:
@@ -43,10 +49,14 @@ Resume from an existing run:
 Each run writes its own folder under `runs/` with:
 
 - `models/ppo_ant_v5_final.zip`
-- `models/best/best_model.zip`
 - `models/vecnormalize.pkl`
+- `models/checkpoints/step_<timesteps>/`
+- `models/checkpoints/final_<timesteps>/`
+- `models/best/best_model.zip` when `--eval-mode sync`
+- `models/best_async/best_model.zip` after running `async_eval.py`
 - `env_config.json`
 - `start_tensorboard.cmd`
+- `start_async_eval.cmd`
 - `run_model.bat`
 
 ## Run a trained model
@@ -59,6 +69,27 @@ Or use the generated launcher inside the run directory:
 
 ```powershell
 runs\my-run\run_model.bat
+```
+
+Checkpoint bundles and `best_async` are self-contained, so they can also be run directly:
+
+```powershell
+.\.venv\Scripts\python.exe run_ant_model.py --model runs\my-run\models\checkpoints\step_0000100000\model.zip
+.\.venv\Scripts\python.exe run_ant_model.py --model runs\my-run\models\best_async\best_model.zip
+```
+
+## Async evaluation
+
+Launch the standalone evaluator against an async-training run:
+
+```powershell
+.\.venv\Scripts\python.exe async_eval.py --run-dir runs\my-run
+```
+
+Or use the generated launcher inside the run directory:
+
+```powershell
+runs\my-run\start_async_eval.cmd
 ```
 
 ## Task summary

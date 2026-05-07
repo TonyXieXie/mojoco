@@ -9,15 +9,17 @@ from custom_policy import CustomAntPolicy  # noqa: F401
 from goal_ant_env import (
     ANT_V5_TASK_MODE,
     GOAL_TASK_MODE,
-    GoalAntConfig,
-    build_goal_ant_config,
-    infer_env_config_path_from_model,
-    load_env_config,
-    make_ant_env,
     parse_bool_choice,
 )
+from model_runtime import (
+    EvalConfigOverrides,
+    make_eval_env,
+    resolve_env_config,
+    resolve_env_config_path,
+    resolve_model_path,
+    resolve_vecnormalize_path,
+)
 from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 
 def parse_args() -> argparse.Namespace:
@@ -142,128 +144,6 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 
-
-def resolve_model_path(raw_path: str) -> Path:
-    path = Path(raw_path)
-    if path.is_file():
-        return path.resolve()
-
-    if path.suffix != ".zip" and path.with_suffix(".zip").is_file():
-        return path.with_suffix(".zip").resolve()
-
-    raise FileNotFoundError(f"Model file not found: {raw_path}")
-
-
-def resolve_vecnormalize_path(
-    model_path: Path,
-    raw_vecnormalize_path: str | None,
-    disable_vecnormalize: bool,
-) -> Path | None:
-    if disable_vecnormalize:
-        return None
-
-    if raw_vecnormalize_path is not None:
-        path = Path(raw_vecnormalize_path)
-        if not path.is_file():
-            raise FileNotFoundError(f"VecNormalize file not found: {raw_vecnormalize_path}")
-        return path.resolve()
-
-    candidate = model_path.parent / "vecnormalize.pkl"
-    if candidate.is_file():
-        return candidate.resolve()
-
-    return None
-
-
-def resolve_env_config_path(model_path: Path, raw_env_config_path: str | None) -> Path | None:
-    if raw_env_config_path is not None:
-        config_path = Path(raw_env_config_path)
-        if not config_path.is_file():
-            raise FileNotFoundError(f"Environment config file not found: {raw_env_config_path}")
-        return config_path.resolve()
-
-    candidate = infer_env_config_path_from_model(model_path)
-    if candidate.is_file():
-        return candidate.resolve()
-
-    return None
-
-
-def resolve_env_config(
-    config_path: Path | None,
-    args: argparse.Namespace,
-) -> GoalAntConfig:
-    if config_path is None:
-        base_config = GoalAntConfig(
-            task_mode=ANT_V5_TASK_MODE,
-            success_reward=0.0,
-            step_penalty=0.0,
-            torso_angular_velocity_penalty_weight=0.0,
-            torso_z_velocity_penalty_weight=0.0,
-        )
-    else:
-        base_config = load_env_config(config_path)
-
-    task_mode = args.task_mode or base_config.task_mode
-    spawn_range = args.spawn_range if args.spawn_range is not None else base_config.spawn_range
-    target_range = args.target_range if args.target_range is not None else base_config.target_range
-    min_spawn_target_distance = (
-        args.min_spawn_target_distance
-        if args.min_spawn_target_distance is not None
-        else base_config.min_spawn_target_distance
-    )
-    success_distance = args.success_distance if args.success_distance is not None else base_config.success_distance
-    success_reward = args.success_reward if args.success_reward is not None else base_config.success_reward
-    approach_reward_scale = (
-        args.approach_reward_scale
-        if args.approach_reward_scale is not None
-        else base_config.approach_reward_scale
-    )
-    step_penalty = args.step_penalty if args.step_penalty is not None else base_config.step_penalty
-    torso_angular_velocity_penalty_weight = (
-        args.torso_angular_velocity_penalty_weight
-        if args.torso_angular_velocity_penalty_weight is not None
-        else base_config.torso_angular_velocity_penalty_weight
-    )
-    torso_z_velocity_penalty_weight = (
-        args.torso_z_velocity_penalty_weight
-        if args.torso_z_velocity_penalty_weight is not None
-        else base_config.torso_z_velocity_penalty_weight
-    )
-    render_target = args.render_target if args.render_target is not None else base_config.render_target
-    return build_goal_ant_config(
-        task_mode=task_mode,
-        spawn_range=spawn_range,
-        target_range=target_range,
-        min_spawn_target_distance=min_spawn_target_distance,
-        success_distance=success_distance,
-        success_reward=success_reward,
-        approach_reward_scale=approach_reward_scale,
-        step_penalty=step_penalty,
-        torso_angular_velocity_penalty_weight=torso_angular_velocity_penalty_weight,
-        torso_z_velocity_penalty_weight=torso_z_velocity_penalty_weight,
-        render_target=render_target,
-    )
-
-
-def make_eval_env(config: GoalAntConfig, render_mode: str, seed: int, vecnormalize_path: Path | None):
-    resolved_render_mode = None if render_mode == "none" else render_mode
-
-    def _make_env():
-        return make_ant_env(config=config, render_mode=resolved_render_mode)
-
-    vec_env = DummyVecEnv([_make_env])
-    vec_env.seed(seed)
-
-    if vecnormalize_path is None:
-        return vec_env
-
-    normalized_env = VecNormalize.load(str(vecnormalize_path), vec_env)
-    normalized_env.training = False
-    normalized_env.norm_reward = False
-    return normalized_env
-
-
 def get_simulation_dt(vec_env) -> float | None:
     try:
         values = vec_env.get_attr("dt")
@@ -329,7 +209,22 @@ def main() -> None:
         args.disable_vecnormalize,
     )
     env_config_path = resolve_env_config_path(model_path, args.env_config)
-    env_config = resolve_env_config(env_config_path, args)
+    env_config = resolve_env_config(
+        env_config_path,
+        EvalConfigOverrides(
+            task_mode=args.task_mode,
+            spawn_range=args.spawn_range,
+            target_range=args.target_range,
+            min_spawn_target_distance=args.min_spawn_target_distance,
+            success_distance=args.success_distance,
+            success_reward=args.success_reward,
+            approach_reward_scale=args.approach_reward_scale,
+            step_penalty=args.step_penalty,
+            torso_angular_velocity_penalty_weight=args.torso_angular_velocity_penalty_weight,
+            torso_z_velocity_penalty_weight=args.torso_z_velocity_penalty_weight,
+            render_target=args.render_target,
+        ),
+    )
     vec_env = make_eval_env(env_config, args.render_mode, args.seed, vecnormalize_path)
     model = PPO.load(str(model_path), env=vec_env, device=args.device)
     simulation_dt = get_simulation_dt(vec_env)
